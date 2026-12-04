@@ -134,8 +134,23 @@ fn print_sessions(sessions: &[Value], host: Option<&str>) {
     }
 }
 
-/// `pult ls [--all] [--json]`: local sessions; `--all`: every host in `~/.config/pult/hosts`.
-pub fn ls(as_json: bool, all: bool) {
+/// `pult ls [--all | --host HOST] [--json]`: local sessions; `--all`: every host in `~/.config/pult/hosts`;
+/// `--host`: only that host, in the shape of `--all` (so one host that does not answer does not slow the others).
+pub fn ls(as_json: bool, all: bool, host: Option<String>) {
+    if let Some(name) = host {
+        let cfg = crate::hosts::config();
+        let h = crate::hosts::find_host(&cfg, &name).unwrap_or_else(|e| die(&e));
+        let entry = match h {
+            Some(h) => crate::hosts::ls_remote(h),
+            None => {
+                let local = request(json!({ "cmd": "ls" }))
+                    .map(|v| Value::Array(v["sessions"].as_array().cloned().unwrap_or_default()))
+                    .unwrap_or_else(|_| json!([]));
+                json!({ "name": cfg.self_name, "local": true, "ok": true, "sessions": local })
+            }
+        };
+        return print_hosts(Value::Array(vec![entry]), as_json);
+    }
     let res = request(json!({ "cmd": "ls" }));
     let local = match &res {
         Ok(v) => Value::Array(v["sessions"].as_array().cloned().unwrap_or_default()),
@@ -154,7 +169,10 @@ pub fn ls(as_json: bool, all: bool) {
         }
         return;
     }
-    let hosts = crate::hosts::ls_all(local);
+    print_hosts(crate::hosts::ls_all(local), as_json);
+}
+
+fn print_hosts(hosts: Value, as_json: bool) {
     if as_json {
         println!("{hosts}");
         return;

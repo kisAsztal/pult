@@ -81,6 +81,7 @@ From a shell:
 pult new --run claude          # new session, types `claude` into the shell
 pult new --host devbox --cwd ~/code/app --run claude
 pult ls --all                  # sessions on every host
+pult ls --host devbox          # only devbox (does not wait for other hosts)
 pult attach devbox:3           # attach to session 3 on devbox
 pult kill 3                    # stop a session
 pult claude                    # Claude sessions on this machine, with status

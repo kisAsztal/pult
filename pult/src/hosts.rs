@@ -210,21 +210,22 @@ pub fn upload(host: &Host, data: Vec<u8>, name: &str) -> Result<String, String> 
     run_remote_sh(host, &remote, Some(data), Duration::from_secs(20)).map(|s| s.trim().to_string())
 }
 
+/// Sessions on one remote host, as an entry of `ls_all` (~2 s timeout).
+pub fn ls_remote(h: &Host) -> Value {
+    let res = run_remote(h, &["ls", "--json"], Duration::from_millis(2200));
+    match res.and_then(|o| serde_json::from_str::<Value>(o.trim()).map_err(|e| e.to_string())) {
+        Ok(v) => json!({ "name": h.name, "local": false, "ok": true, "sessions": v }),
+        Err(e) => json!({ "name": h.name, "local": false, "ok": false, "error": e, "sessions": [] }),
+    }
+}
+
 /// Sessions on every host: the local ones immediately, the remote ones in parallel with a ~2 s timeout.
 pub fn ls_all(local: Value) -> Value {
     let cfg = config();
     let handles: Vec<_> = cfg
         .hosts
         .into_iter()
-        .map(|h| {
-            std::thread::spawn(move || {
-                let res = run_remote(&h, &["ls", "--json"], Duration::from_millis(2200));
-                match res.and_then(|o| serde_json::from_str::<Value>(o.trim()).map_err(|e| e.to_string())) {
-                    Ok(v) => json!({ "name": h.name, "local": false, "ok": true, "sessions": v }),
-                    Err(e) => json!({ "name": h.name, "local": false, "ok": false, "error": e, "sessions": [] }),
-                }
-            })
-        })
+        .map(|h| std::thread::spawn(move || ls_remote(&h)))
         .collect();
     let sessions = if local.is_array() { local.clone() } else { json!([]) };
     let mut out = vec![json!({ "name": cfg.self_name, "local": true, "ok": local.is_array(), "sessions": sessions })];

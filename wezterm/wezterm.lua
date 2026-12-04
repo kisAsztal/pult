@@ -438,7 +438,7 @@ end
 local notify_ok          -- does window:pult_notify exist? (nil: not checked yet)
 local notif_key = {}     -- pane id → last seen state key
 local notif_shown = {}   -- pane id → key of the notification on screen
-local fetch_all, find_pane_session  -- defined below (approval checks the daemon)
+local fetch_all, fetch_pane_host, find_pane_session  -- defined below (approval checks the daemon)
 local fetch_quick, refresh_hosts    -- defined below (cached host list for the pickers)
 local notif_ask = {}     -- pane id → the approvable request (since, ask), verified on click
 local notif_text = {
@@ -511,7 +511,7 @@ wezterm.on('pult-notification-action', function(window, tag, action)
             -- request shown in the notification is pending. Otherwise the tab is just opened.
             local want = notif_ask[id]
             notif_ask[id] = nil
-            local _, s = find_pane_session(fetch_all(), p)
+            local _, s = find_pane_session(fetch_pane_host(p), p)
             if want and s and s.status == 'waiting' and s.ask_kind == 'permission' and s.ask == want.ask
               and tonumber(s.since) == tonumber(want.since) then
               p:send_text('\r')
@@ -853,6 +853,16 @@ local function host_name_for(hosts, hostname)
   return host_label(hostname)
 end
 
+-- only the host of this pane (`pult ls --host`): a host that is down does not freeze the window for the others
+fetch_pane_host = function(pane)
+  local host = pane_host(pane)
+  if host == my_host then return fetch_local() end
+  local ok, out = wezterm.run_child_process { pult_bin, 'ls', '--host', host_name_for(fetch_quick(), host), '--json' }
+  local okj, hosts = pcall(wezterm.json_parse, ok and out or '[]')
+  if not okj or type(hosts) ~= 'table' then hosts = {} end
+  return hosts
+end
+
 local status_order = { waiting = 1, error = 2, done = 3, working = 4, idle = 5 }
 local function colored(col, text) return wezterm.format { { Foreground = { Color = col } }, { Text = text } } end
 
@@ -1087,7 +1097,7 @@ local function claude_here(window, pane)
   local s
   if pane_session(pane) then
     local _
-    _, s = find_pane_session(pane_host(pane) == my_host and fetch_local() or fetch_all(), pane)
+    _, s = find_pane_session(fetch_pane_host(pane), pane)
   end
   if s and s.busy == false then return pane:send_text('claude\r') end
   new_tab(window, pane, 'claude')
@@ -1100,7 +1110,7 @@ local function close_tab(window, pane)
     window:perform_action(act.CloseCurrentTab { confirm = true }, pane)
     return
   end
-  local hosts = pane_host(pane) == my_host and fetch_local() or fetch_all()
+  local hosts = fetch_pane_host(pane)
   local h, s = find_pane_session(hosts, pane)
   -- an empty shell has nothing worth keeping: close without asking (the session ends)
   if s and s.busy == false then

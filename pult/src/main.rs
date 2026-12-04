@@ -62,6 +62,7 @@ fn main() {
         Some("ls") => client::ls(
             args.iter().any(|a| a == "--json"),
             args.iter().any(|a| a == "--all" || a == "-a"),
+            flag_value("--host"),
         ),
         Some("dirs") => client::dirs(flag_value("--host")),
         Some("paste-image") => client::paste_image(flag_value("--host")),
@@ -82,7 +83,8 @@ const USAGE: &str = "usage:
                          --run types CMD into the shell (the shell stays after it exits);
                          inside a pult session it opens a new WezTerm tab instead
   pult attach <id|name|host:id>   attach to a running session
-  pult ls [--all] [--json]        sessions; --all: every host in ~/.config/pult/hosts
+  pult ls [--all|--host HOST] [--json]
+                         sessions; --all: every host in ~/.config/pult/hosts; --host: only HOST
   pult kill <id|name|host:id>     stop a session
   pult dirs [--host HOST]         project directories (for the session picker)
   pult paste-image --host HOST    upload the clipboard image to HOST and print its remote path

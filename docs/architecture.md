@@ -88,7 +88,8 @@ A hook must never disturb Claude: it swallows every error, prints nothing and al
 
 `~/.config/pult/hosts` maps names to SSH targets. Remote operations run `~/.cargo/bin/pult …` on the host over SSH
 with `BatchMode=yes` and a shared `ControlMaster` connection (10 minutes), so repeated queries are fast.
-`pult ls --all` queries all hosts in parallel with a ~2 second limit. `pult attach host:3` replaces the local
+`pult ls --all` queries all hosts in parallel with a ~2 second limit; `pult ls --host NAME` queries only one, in the
+same shape (the WezTerm config uses it for checks about one tab, so a host that is down does not freeze the window). `pult attach host:3` replaces the local
 process with `ssh -t host pult attach 3`: the session is attached by the pult on the remote host, over a plain SSH
 terminal.
 
