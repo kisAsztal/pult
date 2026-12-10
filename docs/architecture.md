@@ -102,7 +102,7 @@ lid close. The inhibitor waits on pultd's pid, so it goes away with the daemon.
 ## Terminal side
 
 `wezterm.lua` reads the user vars. It colours tabs, draws the right-hand status, builds the pickers from
-`pult ls --all --json`, saves the tab order to `~/.local/state/pult/tabs.json` and, on startup, reopens the live
-sessions that no window shows. Notification buttons and the native tab animation need the
+`pult ls --all --json`, saves the tab order to `~/.local/state/pult/tabs.json` (the open tabs to `open.json`) and, on startup, reopens
+the live sessions that no window shows (or, with `restore = 'ask'`, offers the tabs open at the last close). Notification buttons and the native tab animation need the
 [pult-term](https://github.com/kisAsztal/pult-term) fork; stock WezTerm falls back to Lua-driven animation and no
 notification buttons.

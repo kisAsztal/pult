@@ -60,7 +60,8 @@ Skip parts with `--no-wezterm`, `--no-hooks`, `--no-service`. Remove everything 
 
 Open WezTerm: every tab is now a persistent session. Closing a tab detaches; the session lives on. Closing the
 window detaches all of them: the next start opens one new session and, if any are left running, the session picker,
-so you reopen only the ones you need (`restore = 'all'` below brings every one back as a tab instead).
+so you reopen only the ones you need (`restore = 'all'` below brings every one back as a tab instead, `restore = 'ask'`
+offers to reopen the tabs that were open when the window closed, like a browser).
 
 You do not need to remember the keys: **`F1` lists all of them**, searchable, and `Enter` runs the entry.
 
@@ -113,6 +114,7 @@ return {
   host_alias = { devbox = 'dev' },  -- hostname -> shorter name in titles and lists
   backgrounds = false,              -- plain background instead of the generated images
   restore = 'all',                  -- at startup reopen every detached session (default 'picker': ask)
+                                    -- 'ask': offer to reopen the tabs open when the window last closed
 }
 ```
 

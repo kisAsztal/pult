@@ -14,6 +14,7 @@
 --     bg_font = '/path/to/Mono-Bold.ttf', -- font for the word drawn into the generated backgrounds
 --     restore = 'all',                   -- at startup: 'picker' (default) opens one new session and the session
 --                                        -- picker; 'all' opens a tab for every detached session on every host
+--                                        -- 'ask' offers to reopen the tabs open when the window last closed
 --   }
 
 local wezterm = require 'wezterm'
@@ -381,6 +382,7 @@ end)
 -- Right-hand status and ambient frame while something waits ---------------------------------------------
 local save_order  -- defined below (tab order), called from update-status
 local session_picker  -- defined below, opened by update-status after a startup with restore = 'picker'
+local reopen_picker  -- defined below, opened by update-status after a startup with restore = 'ask'
 local native_bg = {}  -- window id → background image last set with window:pult_background (pult-term)
 
 -- Claude Code plan usage: ~/.claude/statusline.sh writes the rate_limits of the statusline JSON here
@@ -539,7 +541,10 @@ wezterm.on('update-status', function(window, pane)
   -- gui-startup has no GUI window yet: the startup picker opens on the first status update
   if wezterm.GLOBAL.pult_startup_picker then
     wezterm.GLOBAL.pult_startup_picker = nil
-    session_picker(window, pane)
+    local reopen = wezterm.GLOBAL.pult_startup_reopen
+    wezterm.GLOBAL.pult_startup_reopen = nil
+    local specs = reopen and wezterm.json_parse(reopen) or {}
+    if #specs > 0 then reopen_picker(window, pane, specs) else session_picker(window, pane) end
   end
   update_notifications(window)
   local waiting = 0
@@ -751,13 +756,15 @@ end
 -- Closing the window only detaches: the sessions keep running in pultd. At startup (opts.restore):
 --   'picker' (default): one new session, and the session picker if any session is open nowhere
 --   'all': every live session that is open nowhere (on any host) gets a tab, in the saved order
--- The order of the open tabs (host|session id) is saved to ~/.local/state/pult/tabs.json.
+--   'ask': one new session, and a question whether to reopen the tabs that were open when the window closed
+-- The order of the open tabs (host|session id) is saved to ~/.local/state/pult/tabs.json, the open ones to open.json.
 local order_file = wezterm.home_dir .. '/.local/state/pult/tabs.json'
+local open_file = wezterm.home_dir .. '/.local/state/pult/open.json'
 local order_str = nil
 local order_key = nil
 
-local function read_order()
-  local f = io.open(order_file, 'r')
+local function read_list(file)
+  local f = io.open(file, 'r')
   if not f then return {} end
   local ok, v = pcall(wezterm.json_parse, f:read('*a'))
   f:close()
@@ -779,28 +786,47 @@ save_order = function()
   local key = table.concat(cur, ',')
   if key == order_key then return end
   order_key = key
+  local f = io.open(open_file, 'w')
+  if f then f:write(wezterm.json_encode(cur)) f:close() end
   -- the sessions that are not open now (detached, or tabs just closing) follow in their old order
-  local old = order_str and wezterm.json_parse(order_str) or read_order()
+  local old = order_str and wezterm.json_parse(order_str) or read_list(order_file)
   for _, k in ipairs(old) do
     if not seen[k] and #cur < 100 then seen[k] = true table.insert(cur, k) end
   end
   local s = wezterm.json_encode(cur)
   if s == order_str then return end
   order_str = s
-  local f = io.open(order_file, 'w')
+  f = io.open(order_file, 'w')
   if f then f:write(s) f:close() end
 end
 
--- sessions open nowhere, in the saved order (unknown ones: local first, then by creation time)
-local function restore_specs()
+-- sessions open nowhere, in the saved order (unknown ones: local first, then by creation time); only: set of keys
+local function restore_specs(only)
   local pos = {}
-  for i, k in ipairs(read_order()) do pos[k] = i end
+  for i, k in ipairs(read_list(order_file)) do pos[k] = i end
+  local hosts = fetch_quick()
+  -- a Mac's host name changes with the network, so a local session is matched by its id alone
+  local remote, local_ids = {}, {}
+  if only then
+    for _, h in ipairs(hosts) do
+      if not h['local'] then
+        for _, s in ipairs(h.sessions or {}) do if type(s.host) == 'string' then remote[s.host] = true end end
+      end
+    end
+    for k in pairs(only) do
+      local host, id = k:match('^(.*)|(%d+)$')
+      if host and not remote[host] then local_ids[id] = true end
+    end
+  end
   local list = {}
-  for _, h in ipairs(fetch_quick()) do
+  for _, h in ipairs(hosts) do
     for _, s in ipairs(h.sessions or {}) do
       if (s.clients or 0) == 0 then
         local hostname = (type(s.host) == 'string' and s.host) or my_host
-        table.insert(list, { spec = spec_of(h, s), pos = pos[hostname .. '|' .. s.id], loc = h['local'] == true, created = s.created or 0 })
+        local k = hostname .. '|' .. s.id
+        if not only or only[k] or (h['local'] and local_ids[tostring(s.id)]) then
+          table.insert(list, { spec = spec_of(h, s), pos = pos[k], loc = h['local'] == true, created = s.created or 0 })
+        end
       end
     end
   end
@@ -823,6 +849,11 @@ wezterm.on('gui-startup', function(cmd)
   if opts.restore ~= 'all' then
     mux.spawn_window(cmd or {})
     wezterm.GLOBAL.pult_startup_picker = #specs > 0 or nil
+    if opts.restore == 'ask' and #specs > 0 then
+      local last = {}
+      for _, k in ipairs(read_list(open_file)) do last[k] = true end
+      wezterm.GLOBAL.pult_startup_reopen = wezterm.json_encode(restore_specs(last))
+    end
     return
   end
   if #specs == 0 then mux.spawn_window(cmd or {}) return end
@@ -1071,6 +1102,32 @@ session_picker = function(window, pane)
         end
       end
       w:perform_action(act.SpawnCommandInNewTab { args = { pult_bin, 'attach', spec } }, p)
+    end),
+  }, pane)
+end
+
+-- restore = 'ask': reopen the tabs that were open when the window closed, or not
+reopen_picker = function(window, pane, specs)
+  local what = #specs == 1 and 'the tab' or ('the ' .. #specs .. ' tabs')
+  window:perform_action(act.InputSelector {
+    title = 'pult: reopen last tabs?',
+    choices = {
+      { id = 'all', label = colored(c.green, '↺  reopen ' .. what .. ' open when the window closed') },
+      { id = 'pick', label = 'choose from the session list…' },
+      { id = 'no', label = 'no, only this new session' },
+    },
+    action = wezterm.action_callback(function(w, p, id)
+      if id == 'pick' then return session_picker(w, p) end
+      if id ~= 'all' then return end
+      for _, spec in ipairs(specs) do w:mux_window():spawn_tab { args = { pult_bin, 'attach', spec } } end
+      -- the new session made at startup goes if nothing runs in it (an empty shell ends with its tab)
+      local sid = pane_session(p)
+      local s
+      for _, x in ipairs(fetch_local()[1].sessions) do if tostring(x.id) == sid then s = x end end
+      if s and s.busy == false then
+        p:tab():activate()
+        w:perform_action(act.CloseCurrentTab { confirm = false }, p)
+      end
     end),
   }, pane)
 end
